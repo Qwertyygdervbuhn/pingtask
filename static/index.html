@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PingTask</title>
+  <style>
+    :root {
+      --bg: #0b1120; --surface: #131c31; --surface-2: #1b2742; --border: #2a3a5e;
+      --text: #f1f5f9; --muted: #94a3b8; --accent: #3b82f6; --ok: #10b981; --bad: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 24px 16px 56px; font-family: system-ui, sans-serif; background: #0b1120; color: var(--text); }
+    .app { max-width: 900px; margin: 0 auto; }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 16px; margin-bottom: 14px; }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .between { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; align-items: center; }
+    input, select, button { padding: 9px 12px; border-radius: 10px; border: 1px solid var(--border); font-size: 14px; }
+    input, select { background: var(--bg); color: var(--text); }
+    button { background: var(--accent); color: #fff; border: none; cursor: pointer; font-weight: 600; }
+    button.sec { background: var(--surface-2); color: var(--text); border: 1px solid var(--border); }
+    button.del { background: rgba(239, 68, 68, 0.18); color: #fca5a5; }
+    .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 14px; }
+    .stat { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 12px; }
+    .stat .n { font-size: 20px; font-weight: 700; }
+    .muted { color: var(--muted); font-size: 13px; }
+    .task { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 12px 0; border-bottom: 1px solid rgba(42, 58, 94, 0.6); }
+    .task:last-child { border-bottom: none; }
+    .done { text-decoration: line-through; opacity: 0.55; }
+    .badge { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: var(--surface-2); margin-left: 6px; }
+    a { color: #93c5fd; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="between" style="margin-bottom: 14px;">
+      <h1 style="margin: 0;">PingTask</h1>
+      <form id="auth-form" class="row">
+        <input id="auth-user" type="text" placeholder="Логин (a-z0-9_-)" value="demo_user" required style="width: 140px;" />
+        <input id="auth-pass" type="password" placeholder="Пароль (4+)" value="1234" required style="width: 120px;" />
+        <button type="submit" class="sec">Войти / Создать</button>
+      </form>
+    </div>
+
+    <div class="stats">
+      <div class="stat"><div class="n" id="s-all">0</div><div class="muted">Всего</div></div>
+      <div class="stat"><div class="n" id="s-act">0</div><div class="muted">Активных</div></div>
+      <div class="stat"><div class="n" id="s-ovd" style="color:var(--bad)">0</div><div class="muted">Просрочено</div></div>
+      <div class="stat"><div class="n" id="s-done" style="color:var(--ok)">0</div><div class="muted">Готово</div></div>
+    </div>
+
+    <div class="card between">
+      <div>
+        <div id="tg-status"><b>Загрузка...</b></div>
+        <div class="muted" id="tg-msg"></div>
+      </div>
+      <a id="tg-link" href="#" target="_blank" rel="noopener">Привязать Telegram</a>
+    </div>
+
+    <div class="card">
+      <form id="create-form" class="row">
+        <input id="t-title" type="text" placeholder="Новая задача" required style="flex:1; min-width: 180px;" />
+        <select id="t-prio">
+          <option value="low">low</option>
+          <option value="normal" selected>normal</option>
+          <option value="high">high</option>
+        </select>
+        <input id="t-dl" type="datetime-local" required />
+        <button type="submit">Добавить</button>
+      </form>
+    </div>
+
+    <div class="card">
+      <div class="between" style="margin-bottom: 10px;">
+        <div class="row" id="filters">
+          <button type="button" class="sec" data-f="all">Все</button>
+          <button type="button" class="sec" data-f="active">Активные</button>
+          <button type="button" class="sec" data-f="overdue">Просроченные</button>
+          <button type="button" class="sec" data-f="done">Выполненные</button>
+        </div>
+        <input id="q" type="search" placeholder="Поиск..." />
+      </div>
+      <div id="list" class="muted">Загрузка...</div>
+    </div>
+  </div>
+
+  <script>
+    let currentUser = localStorage.getItem("pingtask_user") || "demo_user";
+    document.getElementById("auth-user").value = currentUser;
+
+    let tasks = [];
+    let filterMode = "all";
+
+    const dlInput = document.getElementById("t-dl");
+    const fmtLocal = (d) => {
+      const p = (n) => String(n).padStart(2, "0");
+      return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+    };
+    dlInput.value = fmtLocal(new Date(Date.now() + 20 * 60000));
+
+    const headers = () => ({ "Content-Type": "application/json", "X-User": currentUser });
+    const esc = (s) => String(s).replace(/[&<>"']/g, m => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[m]));
+
+    document.getElementById("auth-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const username = document.getElementById("auth-user").value.trim();
+      const password = document.getElementById("auth-pass").value;
+      const r = await fetch("/api/auth", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username, password })
+      });
+      if (!r.ok) {
+        const err = await r.json().catch(() => ({}));
+        alert(err.detail || "Ошибка входа");
+        return;
+      }
+      currentUser = username;
+      localStorage.setItem("pingtask_user", currentUser);
+      await syncAll();
+    });
+
+    async function loadStatus() {
+      const r = await fetch("/api/status", { headers: headers() });
+      const d = await r.json();
+      document.getElementById("tg-status").innerHTML = `Пользователь: <b>${esc(d.username)}</b>`;
+      document.getElementById("tg-msg").textContent = d.telegram_linked
+        ? `Telegram привязан (ID: ${d.telegram_id})`
+        : "Telegram не привязан — перейди по ссылке и нажми /start";
+      document.getElementById("tg-link").href = d.deep_link;
+    }
+
+    const isOvd = (t) => !t.completed && String(t.deadline).slice(0, 16) <= fmtLocal(new Date());
+
+    function render() {
+      const q = document.getElementById("q").value.trim().toLowerCase();
+      document.getElementById("s-all").textContent = tasks.length;
+      document.getElementById("s-act").textContent = tasks.filter(t => !t.completed).length;
+      document.getElementById("s-ovd").textContent = tasks.filter(isOvd).length;
+      document.getElementById("s-done").textContent = tasks.filter(t => t.completed).length;
+
+      const list = tasks.filter(t => {
+        if (filterMode === "active" && t.completed) return false;
+        if (filterMode === "done" && !t.completed) return false;
+        if (filterMode === "overdue" && !isOvd(t)) return false;
+        if (q && !String(t.title).toLowerCase().includes(q)) return false;
+        return true;
+      });
+
+      const el = document.getElementById("list");
+      if (!list.length) { el.innerHTML = '<div class="muted">Задач нет</div>'; return; }
+      el.innerHTML = list.map(t => `
+        <div class="task">
+          <div>
+            <div class="${t.completed ? "done" : ""}">
+              <strong>#${t.id} ${esc(t.title)}</strong>
+              <span class="badge">${esc(t.priority)}</span>
+              ${isOvd(t) ? '<span class="badge">просрочено</span>' : ""}
+              ${t.pre_notified ? '<span class="badge">пред-алерт</span>' : ""}
+              ${t.notified ? '<span class="badge">алерт</span>' : ""}
+            </div>
+            <div class="muted">Дедлайн: ${esc(t.deadline)}</div>
+          </div>
+          <div class="row">
+            <button type="button" class="sec" onclick="editTitle(${t.id}, '${esc(t.title).replace(/'/g, "&#39;")}')">Изм.</button>
+            <button type="button" class="sec" onclick="toggleT(${t.id})">${t.completed ? "Вернуть" : "Готово"}</button>
+            <button type="button" class="del" onclick="delT(${t.id})">Удалить</button>
+          </div>
+        </div>
+      `).join("");
+    }
+
+    async function loadTasks() {
+      const r = await fetch("/api/tasks", { headers: headers() });
+      tasks = await r.json();
+      render();
+    }
+
+    async function syncAll() {
+      await Promise.all([loadStatus(), loadTasks()]);
+    }
+
+    document.getElementById("create-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      await fetch("/api/tasks", {
+        method: "POST",
+        headers: headers(),
+        body: JSON.stringify({
+          title: document.getElementById("t-title").value,
+          priority: document.getElementById("t-prio").value,
+          deadline: dlInput.value
+        })
+      });
+      document.getElementById("t-title").value = "";
+      await loadTasks();
+    });
+
+    async function editTitle(id, oldTitle) {
+      const title = prompt("Новое название задачи:", oldTitle);
+      if (!title || !title.trim()) return;
+      await fetch(`/api/tasks/${id}`, {
+        method: "PATCH",
+        headers: headers(),
+        body: JSON.stringify({ title: title.trim() })
+      });
+      await loadTasks();
+    }
+
+    async function toggleT(id) {
+      await fetch(`/api/tasks/${id}/toggle`, { method: "POST", headers: headers() });
+      await loadTasks();
+    }
+
+    async function delT(id) {
+      await fetch(`/api/tasks/${id}`, { method: "DELETE", headers: headers() });
+      await loadTasks();
+    }
+
+    document.querySelectorAll("#filters button").forEach(b => {
+      b.addEventListener("click", () => { filterMode = b.dataset.f; render(); });
+    });
+    document.getElementById("q").addEventListener("input", render);
+
+    syncAll();
+    setInterval(syncAll, 5000);
+  </script>
+</body>
+</html>
