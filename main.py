@@ -1,6 +1,9 @@
 import asyncio
+import logging
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
 
 from aiogram import Bot, Dispatcher
 import uvicorn
@@ -12,6 +15,17 @@ from config import settings
 from db import init_db
 from services.notify_service import dispatch_due_notifications
 
+log_path = Path(__file__).with_name("pingtask.log")
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
+    handlers=[
+        logging.StreamHandler(),
+        RotatingFileHandler(log_path, maxBytes=2_000_000, backupCount=3, encoding="utf-8"),
+    ],
+)
+logger = logging.getLogger("pingtask")
+
 
 async def deadline_loop(bot: Bot) -> None:
     while True:
@@ -20,14 +34,17 @@ async def deadline_loop(bot: Bot) -> None:
             now = datetime.now()
             now_str = now.strftime("%Y-%m-%dT%H:%M")
             pre_window_str = (now + timedelta(minutes=15)).strftime("%Y-%m-%dT%H:%M")
-            await dispatch_due_notifications(bot=bot, now_str=now_str, pre_window_str=pre_window_str)
-        except Exception as exc:
-            print(f"[deadline_loop] error: {exc}")
+            sent = await dispatch_due_notifications(bot=bot, now_str=now_str, pre_window_str=pre_window_str)
+            if sent:
+                logger.info("Sent %s notification(s)", sent)
+        except Exception:
+            logger.exception("Error inside deadline_loop")
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     init_db()
+    logger.info("Database initialized at %s", settings.db_path)
     bot = Bot(token=settings.bot_token)
     dp = Dispatcher()
     dp.include_router(bot_router)
@@ -40,6 +57,7 @@ async def lifespan(_: FastAPI):
         polling_task.cancel()
         worker_task.cancel()
         await bot.session.close()
+        logger.info("PingTask stopped cleanly")
 
 
 app = FastAPI(title="PingTask", lifespan=lifespan)

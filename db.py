@@ -15,6 +15,7 @@ def hash_secret(raw: str) -> str:
 def get_connection() -> Iterator[sqlite3.Connection]:
     conn = sqlite3.connect(settings.db_path)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
     try:
         yield conn
         conn.commit()
@@ -39,7 +40,22 @@ def init_db() -> None:
                 username TEXT PRIMARY KEY,
                 password_hash TEXT NOT NULL,
                 telegram_id INTEGER UNIQUE,
-                link_token TEXT UNIQUE NOT NULL
+                link_token TEXT UNIQUE NOT NULL,
+                quiet_enabled INTEGER NOT NULL DEFAULT 1,
+                quiet_start TEXT DEFAULT '',
+                quiet_end TEXT DEFAULT '',
+                digest_time TEXT DEFAULT '09:00',
+                last_digest_date TEXT DEFAULT ''
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS sessions (
+                token TEXT PRIMARY KEY,
+                username TEXT NOT NULL,
+                expires_at TEXT NOT NULL,
+                FOREIGN KEY (username) REFERENCES users(username)
             )
             """
         )
@@ -51,6 +67,7 @@ def init_db() -> None:
                 title TEXT NOT NULL,
                 priority TEXT NOT NULL DEFAULT 'normal',
                 deadline TEXT NOT NULL,
+                repeat_rule TEXT NOT NULL DEFAULT 'none',
                 completed INTEGER NOT NULL DEFAULT 0,
                 pre_notified INTEGER NOT NULL DEFAULT 0,
                 notified INTEGER NOT NULL DEFAULT 0,
@@ -60,7 +77,14 @@ def init_db() -> None:
             """
         )
         _ensure_column(conn, "users", "password_hash", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "users", "quiet_enabled", "INTEGER NOT NULL DEFAULT 1")
+        _ensure_column(conn, "users", "quiet_start", "TEXT DEFAULT ''")
+        _ensure_column(conn, "users", "quiet_end", "TEXT DEFAULT ''")
+        _ensure_column(conn, "users", "digest_time", "TEXT DEFAULT '09:00'")
+        _ensure_column(conn, "users", "last_digest_date", "TEXT DEFAULT ''")
+
         _ensure_column(conn, "tasks", "pre_notified", "INTEGER NOT NULL DEFAULT 0")
+        _ensure_column(conn, "tasks", "repeat_rule", "TEXT NOT NULL DEFAULT 'none'")
 
         conn.execute(
             """

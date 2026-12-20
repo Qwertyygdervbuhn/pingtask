@@ -6,7 +6,8 @@ def main_menu_keyboard() -> ReplyKeyboardMarkup:
         keyboard=[
             [KeyboardButton(text="➕ Создать задачу"), KeyboardButton(text="📋 Активные задачи")],
             [KeyboardButton(text="🔴 Важные (high)"), KeyboardButton(text="⏰ Просроченные")],
-            [KeyboardButton(text="✅ Выполненные"), KeyboardButton(text="🔗 Привязка TG")],
+            [KeyboardButton(text="✅ Выполненные"), KeyboardButton(text="📊 Сводка")],
+            [KeyboardButton(text="⚙️ Настройки"), KeyboardButton(text="🔗 Привязка TG")],
             [KeyboardButton(text="🧭 Главное меню")],
         ],
         resize_keyboard=True,
@@ -99,5 +100,20 @@ def completed_task_keyboard(task_id: int) -> InlineKeyboardMarkup:
                 InlineKeyboardButton(text="↩️ Вернуть в работу", callback_data=f"task:reopen:{task_id}"),
                 InlineKeyboardButton(text="🗑 Удалить", callback_data=f"task:ask_del:{task_id}"),
             ]
+        ]
+    )
+
+
+def settings_keyboard(quiet_enabled: bool) -> InlineKeyboardMarkup:
+    toggle_text = "🔕 Выключить тихие часы" if quiet_enabled else "🔔 Включить тихие часы"
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text=toggle_text, callback_data="settings:quiet_toggle")],
+            [
+                InlineKeyboardButton(text="🌙 23:00–08:00", callback_data="settings:quiet_preset:23:00-08:00"),
+                InlineKeyboardButton(text="🌙 00:00–07:00", callback_data="settings:quiet_preset:00:00-07:00"),
+            ],
+            [InlineKeyboardButton(text="✍️ Задать интервал", callback_data="settings:quiet_custom")],
+            [InlineKeyboardButton(text="🔄 Обновить статистику", callback_data="settings:refresh")],
         ]
     )
