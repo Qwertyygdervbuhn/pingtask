@@ -1,10 +1,11 @@
 from datetime import datetime, timedelta
 
 from aiogram import F, Router
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
 from bot.keyboards import (
     active_task_keyboard,
@@ -54,6 +55,20 @@ class TaskFlowStates(StatesGroup):
     editing_title = State()
     editing_priority = State()
     editing_quiet_window = State()
+
+
+async def _safe_edit_text(
+    message: Message | None,
+    text: str,
+    reply_markup: InlineKeyboardMarkup | None = None,
+) -> None:
+    if not message:
+        return
+    try:
+        await message.edit_text(text, parse_mode="HTML", reply_markup=reply_markup)
+    except TelegramBadRequest as exc:
+        if "message is not modified" not in str(exc).lower():
+            raise
 
 
 def _parse_deadline(raw: str) -> str | None:
@@ -245,7 +260,7 @@ async def on_title(message: Message, state: FSMContext) -> None:
 async def on_cancel_cb(callback: CallbackQuery, state: FSMContext) -> None:
     await state.clear()
     if callback.message:
-        await callback.message.edit_text("Действие отменено.")
+        await _safe_edit_text(callback.message, "Действие отменено.")
         await callback.message.answer("Главное меню:", reply_markup=main_menu_keyboard())
     await callback.answer("Отменено")
 
@@ -255,13 +270,12 @@ async def on_priority(callback: CallbackQuery, state: FSMContext) -> None:
     priority = callback.data.split(":", 1)[1]
     await state.update_data(priority=priority)
     await state.set_state(TaskFlowStates.waiting_deadline)
-    if callback.message:
-        await callback.message.edit_text(
-            "Шаг 3/3: выберите <b>дедлайн</b> или введите вручную "
-            "(<code>YYYY-MM-DD HH:MM</code>, <code>DD.MM.YYYY HH:MM</code>, <code>+15m</code>):",
-            parse_mode="HTML",
-            reply_markup=deadline_presets_keyboard(),
-        )
+    await _safe_edit_text(
+        callback.message,
+        "Шаг 3/3: выберите <b>дедлайн</b> или введите вручную "
+        "(<code>YYYY-MM-DD HH:MM</code>, <code>DD.MM.YYYY HH:MM</code>, <code>+15m</code>):",
+        reply_markup=deadline_presets_keyboard(),
+    )
     await callback.answer()
 
 
@@ -292,7 +306,7 @@ async def on_preset_deadline(callback: CallbackQuery, state: FSMContext) -> None
     )
     await state.clear()
     if callback.message:
-        await callback.message.edit_text(f"✅ Создано:\n{_format_task_card(task)}", parse_mode="HTML")
+        await _safe_edit_text(callback.message, f"✅ Создано:\n{_format_task_card(task)}")
         await callback.message.answer("Главное меню:", reply_markup=main_menu_keyboard())
     await callback.answer("Сохранено")
 
@@ -374,12 +388,11 @@ async def cmd_settings(message: Message, state: FSMContext) -> None:
 async def cb_settings_refresh(callback: CallbackQuery) -> None:
     owner = _owner(callback)
     st = get_user_status(owner)
-    if callback.message:
-        await callback.message.edit_text(
-            _render_settings_text(owner),
-            parse_mode="HTML",
-            reply_markup=settings_keyboard(bool(st.get("quiet_enabled", True))),
-        )
+    await _safe_edit_text(
+        callback.message,
+        _render_settings_text(owner),
+        reply_markup=settings_keyboard(bool(st.get("quiet_enabled", True))),
+    )
     await callback.answer("Обновлено")
 
 
@@ -389,12 +402,11 @@ async def cb_quiet_toggle(callback: CallbackQuery) -> None:
     current = get_user_status(owner)
     next_state = not bool(current.get("quiet_enabled", True))
     updated = set_quiet_hours_enabled(owner, next_state)
-    if callback.message:
-        await callback.message.edit_text(
-            _render_settings_text(owner),
-            parse_mode="HTML",
-            reply_markup=settings_keyboard(bool(updated.get("quiet_enabled", True))),
-        )
+    await _safe_edit_text(
+        callback.message,
+        _render_settings_text(owner),
+        reply_markup=settings_keyboard(bool(updated.get("quiet_enabled", True))),
+    )
     await callback.answer("Тихие часы включены" if next_state else "Тихие часы выключены")
 
 
@@ -404,12 +416,11 @@ async def cb_quiet_preset(callback: CallbackQuery) -> None:
     raw_range = callback.data.split(":", 2)[2]
     start, end = raw_range.split("-", 1)
     updated = update_quiet_window(owner, start, end)
-    if callback.message:
-        await callback.message.edit_text(
-            _render_settings_text(owner),
-            parse_mode="HTML",
-            reply_markup=settings_keyboard(bool(updated.get("quiet_enabled", True))),
-        )
+    await _safe_edit_text(
+        callback.message,
+        _render_settings_text(owner),
+        reply_markup=settings_keyboard(bool(updated.get("quiet_enabled", True))),
+    )
     await callback.answer(f"Интервал {start}–{end}")
 
 
@@ -492,12 +503,11 @@ async def cb_done(callback: CallbackQuery) -> None:
     if before and before.get("repeat_rule") in {"daily", "weekly"}:
         extra = f"\n🔁 Создан следующий повтор ({before['repeat_rule']})."
 
-    if callback.message:
-        await callback.message.edit_text(
-            f"✅ Выполнено:\n{_format_task_card(updated)}{extra}",
-            parse_mode="HTML",
-            reply_markup=completed_task_keyboard(updated["id"]),
-        )
+    await _safe_edit_text(
+        callback.message,
+        f"✅ Выполнено:\n{_format_task_card(updated)}{extra}",
+        reply_markup=completed_task_keyboard(updated["id"]),
+    )
     await callback.answer("Готово")
 
 
@@ -508,12 +518,11 @@ async def cb_reopen(callback: CallbackQuery) -> None:
     if not updated:
         await callback.answer("Не найдено", show_alert=True)
         return
-    if callback.message:
-        await callback.message.edit_text(
-            f"↩️ В работе:\n{_format_task_card(updated)}",
-            parse_mode="HTML",
-            reply_markup=active_task_keyboard(updated["id"]),
-        )
+    await _safe_edit_text(
+        callback.message,
+        f"↩️ В работе:\n{_format_task_card(updated)}",
+        reply_markup=active_task_keyboard(updated["id"]),
+    )
     await callback.answer("Возвращено")
 
 
@@ -524,12 +533,11 @@ async def cb_snooze30(callback: CallbackQuery) -> None:
     if not updated:
         await callback.answer("Не найдено", show_alert=True)
         return
-    if callback.message:
-        await callback.message.edit_text(
-            f"⏰ Перенесено на +30 мин:\n{_format_task_card(updated)}",
-            parse_mode="HTML",
-            reply_markup=active_task_keyboard(updated["id"]),
-        )
+    await _safe_edit_text(
+        callback.message,
+        f"⏰ Перенесено на +30 мин:\n{_format_task_card(updated)}",
+        reply_markup=active_task_keyboard(updated["id"]),
+    )
     await callback.answer("+30 мин")
 
 
@@ -540,12 +548,11 @@ async def cb_snooze60(callback: CallbackQuery) -> None:
     if not updated:
         await callback.answer("Не найдено", show_alert=True)
         return
-    if callback.message:
-        await callback.message.edit_text(
-            f"⏰ Перенесено на +1 час:\n{_format_task_card(updated)}",
-            parse_mode="HTML",
-            reply_markup=active_task_keyboard(updated["id"]),
-        )
+    await _safe_edit_text(
+        callback.message,
+        f"⏰ Перенесено на +1 час:\n{_format_task_card(updated)}",
+        reply_markup=active_task_keyboard(updated["id"]),
+    )
     await callback.answer("+1 час")
 
 
@@ -556,12 +563,11 @@ async def cb_tmrw10(callback: CallbackQuery) -> None:
     if not updated:
         await callback.answer("Не найдено", show_alert=True)
         return
-    if callback.message:
-        await callback.message.edit_text(
-            f"📅 Перенесено на завтра 10:00:\n{_format_task_card(updated)}",
-            parse_mode="HTML",
-            reply_markup=active_task_keyboard(updated["id"]),
-        )
+    await _safe_edit_text(
+        callback.message,
+        f"📅 Перенесено на завтра 10:00:\n{_format_task_card(updated)}",
+        reply_markup=active_task_keyboard(updated["id"]),
+    )
     await callback.answer("Завтра 10:00")
 
 
@@ -628,10 +634,10 @@ async def on_edit_prio(callback: CallbackQuery, state: FSMContext) -> None:
     task_id = data["edit_task_id"]
     updated = update_task(task_id=task_id, priority=prio, username=_owner(callback))
     await state.clear()
-    if callback.message and updated:
-        await callback.message.edit_text(
+    if updated:
+        await _safe_edit_text(
+            callback.message,
             f"🎯 Приоритет обновлён:\n{_format_task_card(updated)}",
-            parse_mode="HTML",
             reply_markup=active_task_keyboard(updated["id"]),
         )
     await callback.answer("Обновлено")
@@ -640,12 +646,11 @@ async def on_edit_prio(callback: CallbackQuery, state: FSMContext) -> None:
 @router.callback_query(F.data.startswith("task:ask_del:"))
 async def cb_ask_del(callback: CallbackQuery) -> None:
     task_id = int(callback.data.split(":", 2)[2])
-    if callback.message:
-        await callback.message.edit_text(
-            f"Удалить задачу <b>#{task_id}</b>?",
-            parse_mode="HTML",
-            reply_markup=confirm_delete_keyboard(task_id),
-        )
+    await _safe_edit_text(
+        callback.message,
+        f"Удалить задачу <b>#{task_id}</b>?",
+        reply_markup=confirm_delete_keyboard(task_id),
+    )
     await callback.answer()
 
 
@@ -653,9 +658,9 @@ async def cb_ask_del(callback: CallbackQuery) -> None:
 async def cb_cancel_del(callback: CallbackQuery) -> None:
     task_id = int(callback.data.split(":", 2)[2])
     task = get_task(task_id=task_id, username=_owner(callback))
-    if callback.message and task:
+    if task:
         kb = completed_task_keyboard(task_id) if task["completed"] else active_task_keyboard(task_id)
-        await callback.message.edit_text(_format_task_card(task), parse_mode="HTML", reply_markup=kb)
+        await _safe_edit_text(callback.message, _format_task_card(task), reply_markup=kb)
     await callback.answer("Отменено")
 
 
@@ -666,8 +671,7 @@ async def cb_del(callback: CallbackQuery) -> None:
     if not deleted:
         await callback.answer("Уже удалено", show_alert=True)
         return
-    if callback.message:
-        await callback.message.edit_text(f"🗑 Задача <b>#{task_id}</b> удалена.", parse_mode="HTML")
+    await _safe_edit_text(callback.message, f"🗑 Задача <b>#{task_id}</b> удалена.")
     await callback.answer("Удалено")
 
 
